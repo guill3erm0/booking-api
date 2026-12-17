@@ -1,4 +1,4 @@
-name: Database
+name: Booking API
 
 on:
   push:
@@ -24,4 +24,5 @@ jobs:
       - run: npm run db:validate
       - run: npm run db:setup
       - run: npm run check
+      - run: npm run build
       - run: npm test
