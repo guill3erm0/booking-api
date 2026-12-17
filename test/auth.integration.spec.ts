@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { verify } from '@node-rs/argon2';
 import { seedStudios } from '../prisma/seed-studios';
@@ -88,5 +89,72 @@ describe('registration', () => {
   it('does not create a missing business', async () => {
     const result = await post('missing', 'register', { email: 'none@auth.test', password });
     expect(result).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } });
+  });
+});
+
+describe('login', () => {
+  it.each([
+    ['ana', 'CUSTOMER'],
+    ['admin', 'ADMIN'],
+  ])('signs an expiring business token for %s', async (name, role) => {
+    const email = name + '@example.test';
+    const result = await post('luz', 'login', {
+      email: ' ' + email.toUpperCase() + ' ',
+      password: seedPassword,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ accessToken: expect.any(String), expiresIn: 900 });
+    const user = await db.user.findFirstOrThrow({
+      where: { emailNormalized: email, business: { slug: 'luz' } },
+    });
+    const jwt = new JwtService({ secret: process.env.JWT_SECRET });
+    const claims = jwt.verify(String(result.body.accessToken), {
+      algorithms: ['HS256'],
+      issuer: 'booking-api',
+      audience: 'booking-api',
+    });
+    expect(claims).toEqual({
+      sub: user.id,
+      businessId: user.businessId,
+      role,
+      iat: expect.any(Number),
+      exp: expect.any(Number),
+      iss: 'booking-api',
+      aud: 'booking-api',
+    });
+    expect(claims.exp - claims.iat).toBe(result.body.expiresIn);
+  });
+
+  it('uses the same unauthorized response for unknown users and incorrect passwords', async () => {
+    const wrong = await post('luz', 'login', { email: 'ana@example.test', password: 'wrong' });
+    const missing = await post('luz', 'login', { email: 'missing@auth.test', password });
+    expect(wrong).toMatchObject({ status: 401, body: { code: 'UNAUTHORIZED' } });
+    expect(missing).toEqual(wrong);
+  });
+
+  it('authenticates independent passwords for the same email in two businesses', async () => {
+    const email = 'scope@auth.test';
+    const other = randomBytes(18).toString('hex');
+    await post('luz', 'register', { email, password });
+    await post('norte', 'register', { email, password: other });
+    expect((await post('luz', 'login', { email, password })).status).toBe(200);
+    expect((await post('norte', 'login', { email, password })).status).toBe(401);
+    expect((await post('norte', 'login', { email, password: other })).status).toBe(200);
+  });
+
+  it('rejects credentials for an unknown business', async () => {
+    expect(
+      await post('missing', 'login', { email: 'ana@example.test', password: seedPassword }),
+    ).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } });
+  });
+
+  it('rejects an injected role at login', async () => {
+    expect(
+      await post('luz', 'login', {
+        email: 'ana@example.test',
+        password: seedPassword,
+        role: 'ADMIN',
+      }),
+    ).toMatchObject({ status: 400, body: { code: 'INVALID_INPUT' } });
   });
 });

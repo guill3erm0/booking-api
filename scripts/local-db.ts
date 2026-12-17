@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { parse } from 'dotenv';
 import { startWindowsPostgres, stopWindowsPostgres } from './windows-postgres';
 
@@ -30,6 +30,10 @@ function localPassword(): string {
   for (const key of ['DATABASE_URL', 'POSTGRES_PASSWORD', 'SEED_PASSWORD']) {
     if (process.env[key] && process.env[key] !== env[key])
       throw Error(`Conflicting ${key} in shell.`);
+  }
+  // Upgrade local environments from the database-only milestone without rotating keys.
+  if (!Object.hasOwn(env, 'JWT_SECRET') && !process.env.JWT_SECRET) {
+    appendFileSync('.env', `\nJWT_SECRET=${randomBytes(32).toString('hex')}\n`);
   }
   return password;
 }

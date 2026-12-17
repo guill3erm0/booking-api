@@ -15,3 +15,9 @@ export class RegisterDto extends EmailDto {
   @Length(15, 128)
   password!: string;
 }
+
+export class LoginDto extends EmailDto {
+  @IsString()
+  @Length(1, 128)
+  password!: string;
+}
