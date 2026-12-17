@@ -34,11 +34,11 @@
     "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.1",
+    "@eslint/js": "^10.0.1",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.15.6",
-    "eslint": "^9.39.1",
+    "eslint": "^10.17.0",
     "jest": "^30.2.0",
     "prettier": "^3.7.4",
     "prisma": "7.10.1",
@@ -46,6 +46,13 @@
     "tsx": "^4.21.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.50.0"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.6"
+    },
+    "glob": "14.0.9",
+    "minimatch": "11.0.13"
   },
   "optionalDependencies": {
     "@embedded-postgres/windows-x64": "18.7.0-beta.19"
