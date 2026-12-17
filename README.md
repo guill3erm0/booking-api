@@ -2,7 +2,57 @@
 
 One photographer, two customers and overlapping requests. PostgreSQL keeps one active booking, even when both customers saw the slot as available.
 
-**Current milestone** · The calendar, database, fixture loader and concurrent writes are runnable. The HTTP API, Swagger and the demo video are planned for later milestones.
+**Current milestone** · Registration and login are live locally. The database, calendar and concurrency checks are runnable. Appointment endpoints, Swagger and the demo video are planned for later milestones.
+
+## Run from a fresh clone
+
+Use Node.js 24 or 26 and npm. Windows x64 uses portable PostgreSQL 18.7. On macOS and Linux, start Docker with Compose v2 first. Port 55432 on localhost must be free.
+
+```sh
+npm ci --ignore-scripts
+npm run db:setup
+npm start
+```
+
+In Windows PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`. The first run downloads Prisma's engine. The setup command creates a private local `.env`, starts PostgreSQL, generates the client, deploys the migration and loads the two fictional studios. No manual credentials are needed.
+
+Use Ctrl+C to stop the API and `npm run db:stop` to stop PostgreSQL. On Windows, stop it before reinstalling dependencies because PostgreSQL runs from `node_modules`. Use `npm run db:start` to reopen the same database. Keep the untracked `.env` and database storage together.
+
+## Authentication
+
+The NestJS server listens on `http://127.0.0.1:3000` by default. Change `PORT` to use another local port. Run `npm run db:setup` once when upgrading from the database-only version. It adds a random `JWT_SECRET` to the ignored `.env` when missing and preserves the existing database credentials.
+
+| Endpoint                                   | JSON body           | Success                                             |
+| ------------------------------------------ | ------------------- | --------------------------------------------------- |
+| `POST /v1/businesses/{slug}/auth/register` | `email`, `password` | `201` with `id` and normalized `email`              |
+| `POST /v1/businesses/{slug}/auth/login`    | `email`, `password` | `200` with `accessToken` and `expiresIn` in seconds |
+
+Use `luz` or `norte` as the business slug. Registration accepts passwords of 15 to 128 characters and always creates a customer. Each business has its own email namespace. A duplicate within one business returns `409 EMAIL_IN_USE`. Unknown accounts and incorrect passwords produce the same `401 UNAUTHORIZED` response.
+
+Try this in a second PowerShell terminal. It creates a fictional customer and displays the expiry without printing the token.
+
+```powershell
+$base = 'http://127.0.0.1:3000/v1/businesses/luz/auth'
+$body = @{
+  email = "demo-$([guid]::NewGuid())@example.test"
+  password = [guid]::NewGuid().ToString()
+} | ConvertTo-Json
+Invoke-RestMethod -Uri "$base/register" -Method Post -Body $body -ContentType 'application/json'
+$login = Invoke-RestMethod -Uri "$base/login" -Method Post -Body $body -ContentType 'application/json'
+$login.expiresIn
+```
+
+The [global guard](src/auth/business-access.guard.ts) requires a signed Bearer token by default. It checks expiry, issuer, audience, current account and role. A role change invalidates prior tokens. Access to another business returns `404` before role checks. A role mismatch within the same business returns `403`. The [appointment filter](src/appointments/appointment-scope.ts) restricts reads and writes to the authenticated business and, for customers, the owner.
+
+The only application routes at this milestone are registration and login. The [authorization probes](test/access-probe.controller.ts) exist exclusively inside the HTTP tests. Run these checks with PostgreSQL running. The tests use a separate database and independent signing key.
+
+| Command                              | Focus                                                          |
+| ------------------------------------ | -------------------------------------------------------------- |
+| `npm run test:unit -- -t Argon2id`   | Salt and password verification                                 |
+| `npm test -- -t registration`        | Input validation, concurrent registration and email uniqueness |
+| `npm test -- -t login`               | Credentials, token claims, signature and lifetime              |
+| `npm test -- -t authorization`       | Authentication, roles and business boundaries                  |
+| `npm test -- -t "appointment scope"` | Owner isolation for reads and updates                          |
 
 ## Check availability without a database
 
@@ -20,20 +70,6 @@ For example, Luz offers 26 possible starts for a 30-minute session on an empty M
 1. Call `buildBookingDay(context, date)` with the requested local date and a single snapshot of `now`. The returned `bounds` span local midnight to the next local midnight.
 2. Load appointments for that business once, using `startsAt < bounds.endsAt` and `endsAt > bounds.startsAt`. Pass the rows to `listAvailability(day, appointments)` for ordered UTC slots without customer details.
 3. Before writing, call `resolveBookingSlot(context, startsAt)` with a fresh clock snapshot and an explicit offset or `Z`. It reuses the same calendar. The database still makes the final occupancy decision.
-
-## Run from a fresh clone
-
-Use Node.js 24 or 26 and npm. Windows x64 uses portable PostgreSQL 18.7. On macOS and Linux, start Docker with Compose v2 first. Port 55432 on localhost must be free.
-
-```sh
-npm ci --ignore-scripts
-npm run db:setup
-npm test
-```
-
-In Windows PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`. The first run downloads Prisma's engine. The setup command creates a private local `.env`, starts PostgreSQL, generates the client, deploys the migration and loads the two fictional studios. No manual credentials are needed.
-
-Run `npm run db:stop` to stop the server. On Windows, stop it before reinstalling dependencies because PostgreSQL runs from `node_modules`. Use `npm run db:start` to reopen the same database. Keep the untracked `.env` and database storage together.
 
 ## Check each step
 
@@ -68,7 +104,7 @@ erDiagram
   SERVICES ||--o{ APPOINTMENTS : defines
 ```
 
-Composite foreign keys pair the business with the customer and the service. They prevent references to other studios. Authorization of reads and writes belongs to the future HTTP layer.
+Composite foreign keys pair the business with the customer and the service. They prevent references to other studios. The application adds identity and ownership checks before reading or writing.
 
 The migration adds `btree_gist` and the immediate `appointments_no_overlap` exclusion constraint. It compares the business and the full interval for pending and confirmed appointments. The half-open interval lets a 10:45 appointment follow a 10:00–10:45 portrait. Cancelling releases the slot while preserving history.
 
@@ -78,4 +114,4 @@ Keep the SQL migration under version control. Use `prisma migrate deploy` to rep
 
 ## AI-assisted development
 
-Codex helped translate the project specification into the calendar rules, Prisma model, migration, seed and tests. The availability tests were written before the implementation and use explicit clocks. The concurrency checks run against real PostgreSQL and can be repeated locally.
+Codex helped translate the project specification into calendar rules, authentication, migrations, seed data and tests. HTTP and concurrency checks run against real PostgreSQL and can be repeated locally.
