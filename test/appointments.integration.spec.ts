@@ -1,4 +1,3 @@
-import { requiredEnv } from '../src/database/environment';
 import { startBookingApp, type BookingApp } from './booking-app';
 import { loadRequests } from './fixtures';
 
@@ -12,22 +11,13 @@ let norte: string;
 const route = '/luz/appointments';
 const start = '2027-01-11T09:00:00.000Z';
 
-async function login(account: string, slug = 'luz') {
-  const result = await app.request(`/${slug}/auth/login`, undefined, {
-    email: account + '@example.test',
-    password: requiredEnv('SEED_PASSWORD'),
-  });
-  expect(result.status).toBe(200);
-  return (result.body as { accessToken: string }).accessToken;
-}
-
 beforeAll(async () => {
   app = await startBookingApp();
   bookings = await loadRequests(app.db);
-  ana = await login('ana');
-  bruno = await login('bruno');
-  admin = await login('admin');
-  norte = await login('ana', 'norte');
+  ana = await app.login('ana');
+  bruno = await app.login('bruno');
+  admin = await app.login('admin');
+  norte = await app.login('ana', 'norte');
 });
 
 afterEach(async () => {
@@ -244,7 +234,7 @@ describe('appointment lists', () => {
   );
 
   it('checks membership and role before returning even an empty list', async () => {
-    const norteAdmin = await login('admin', 'norte');
+    const norteAdmin = await app.login('admin', 'norte');
     for (const [path, token, status, code] of [
       [mine, undefined, 401, 'UNAUTHORIZED'],
       [agenda, undefined, 401, 'UNAUTHORIZED'],

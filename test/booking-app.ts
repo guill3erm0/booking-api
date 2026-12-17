@@ -22,9 +22,14 @@ export async function startBookingApp() {
   await app.listen(0, '127.0.0.1');
   const url = await app.getUrl();
 
-  async function request(path: string, token?: string, body?: unknown) {
+  async function request(
+    path: string,
+    token?: string,
+    body?: unknown,
+    method: 'GET' | 'POST' | 'PATCH' = body === undefined ? 'GET' : 'POST',
+  ) {
     const response = await fetch(url + '/v1/businesses' + path, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: {
         'Content-Type': 'application/json',
         ...(token && { Authorization: 'Bearer ' + token }),
@@ -34,12 +39,21 @@ export async function startBookingApp() {
     return { status: response.status, body: (await response.json()) as unknown };
   }
 
+  async function login(account: string, slug = 'luz') {
+    const result = await request(`/${slug}/auth/login`, undefined, {
+      email: account + '@example.test',
+      password: requiredEnv('SEED_PASSWORD'),
+    });
+    expect(result.status).toBe(200);
+    return (result.body as { accessToken: string }).accessToken;
+  }
+
   async function close() {
     await app.close();
     await db.$disconnect();
   }
 
-  return { db, request, close, url };
+  return { db, request, login, close, url };
 }
 
 export type BookingApp = Awaited<ReturnType<typeof startBookingApp>>;
