@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import { seedStudios } from '../prisma/seed-studios';
 import { AppModule } from '../src/app.module';
+import { Clock } from '../src/availability/clock';
 import { createDatabase } from '../src/database/client';
 import { requiredEnv } from '../src/database/environment';
 import { configureHttp } from '../src/http';
@@ -10,7 +11,10 @@ import { testDatabaseUrl } from './fixtures';
 export async function startBookingApp() {
   const db = createDatabase(testDatabaseUrl());
   await seedStudios(db, requiredEnv('SEED_PASSWORD'));
-  const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const module = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(Clock)
+    .useValue({ now: () => new Date('2027-01-08T08:00:00Z') })
+    .compile();
   const app = module.createNestApplication();
   configureHttp(app);
   await app.listen(0, '127.0.0.1');

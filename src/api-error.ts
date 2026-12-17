@@ -2,6 +2,8 @@ import { HttpException } from '@nestjs/common';
 
 const errors = {
   INVALID_INPUT: [400, 'Invalid request.'],
+  OUTSIDE_BOOKING_WINDOW: [400, 'Choose a future time within the 30-day booking window.'],
+  INVALID_SLOT: [400, 'Choose a valid start within opening hours.'],
   UNAUTHORIZED: [401, 'Authentication failed.'],
   FORBIDDEN: [403, 'Access denied.'],
   NOT_FOUND: [404, 'Resource not found.'],
