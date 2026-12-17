@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { apiError } from '../api-error';
-import { Businesses } from '../businesses/businesses.module';
+import { Businesses } from '../businesses/businesses.service';
 import { Database } from '../database/database.module';
 import { Prisma } from '../generated/prisma/client';
 import type { LoginDto, RegisterDto } from './dto/credentials.dto';
