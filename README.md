@@ -2,7 +2,24 @@
 
 One photographer, two customers and overlapping requests. PostgreSQL keeps one active booking, even when both customers saw the slot as available.
 
-**Current milestone** · The database, fixture loader and concurrent writes are runnable. The HTTP API, Swagger and the demo video are planned for later milestones.
+**Current milestone** · The calendar, database, fixture loader and concurrent writes are runnable. The HTTP API, Swagger and the demo video are planned for later milestones.
+
+## Check availability without a database
+
+After `npm ci --ignore-scripts`, run `npm run test:unit`. The [availability module](src/availability) is pure TypeScript. It takes the current instant, business, service and weekly hours as inputs. It uses Temporal for local dates and IANA time zones.
+
+| File                                                | Focused check                                | Expected behavior                                                                |
+| --------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
+| [interval.ts](src/availability/interval.ts)         | `npm run test:unit -- -t overlaps`           | Back-to-back appointments are allowed.                                           |
+| [calendar.ts](src/availability/calendar.ts)         | `npm run test:unit -- -t "booking day"`      | Today and the next 29 local dates are in scope. Each slot fits inside one shift. |
+| [availability.ts](src/availability/availability.ts) | `npm run test:unit -- -t listAvailability`   | Active appointments block all services in the same business.                     |
+| [booking-slot.ts](src/availability/booking-slot.ts) | `npm run test:unit -- -t resolveBookingSlot` | A requested start must match a future candidate. The service determines the end. |
+
+For example, Luz offers 26 possible starts for a 30-minute session on an empty Monday. A portrait from 10:00 to 10:45 removes the 09:45, 10:00, 10:15 and 10:30 starts. This leaves 22 options, including 09:30 and 10:45.
+
+1. Call `buildBookingDay(context, date)` with the requested local date and a single snapshot of `now`. The returned `bounds` span local midnight to the next local midnight.
+2. Load appointments for that business once, using `startsAt < bounds.endsAt` and `endsAt > bounds.startsAt`. Pass the rows to `listAvailability(day, appointments)` for ordered UTC slots without customer details.
+3. Before writing, call `resolveBookingSlot(context, startsAt)` with a fresh clock snapshot and an explicit offset or `Z`. It reuses the same calendar. The database still makes the final occupancy decision.
 
 ## Run from a fresh clone
 
@@ -28,7 +45,7 @@ Run `npm run db:stop` to stop the server. On Windows, stop it before reinstallin
 | Integrity   | [PostgreSQL tests](test/booking.integration.spec.ts)                                                                    | `npm test`                                    | Cross-business writes and invalid intervals fail |
 | Concurrency | [Repository](src/appointments/appointment.repository.ts), [test helper](test/race.ts)                                   | `npm test -- -t "blocked writer"`             | One winner after commit and one after rollback   |
 
-Tests create an isolated database with a random name on the local server. They apply the committed migration and drop only that database when finished. The local role needs permission to create databases. Use `npm run test:unit` for the seed DTO checks alone.
+`npm test` creates an isolated database with a random name on the local server. It applies the committed migration and drops only that database when finished. The local role needs permission to create databases.
 
 ## Example data
 
@@ -61,4 +78,4 @@ Keep the SQL migration under version control. Use `prisma migrate deploy` to rep
 
 ## AI-assisted development
 
-Codex helped translate the project specification into the Prisma model, migration, seed and tests. The concurrency checks run against real PostgreSQL and can be repeated locally.
+Codex helped translate the project specification into the calendar rules, Prisma model, migration, seed and tests. The availability tests were written before the implementation and use explicit clocks. The concurrency checks run against real PostgreSQL and can be repeated locally.
