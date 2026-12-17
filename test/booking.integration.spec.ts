@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { verify } from '@node-rs/argon2';
 import { Client } from 'pg';
 import { seedStudios } from '../prisma/seed-studios';
+import { appointmentScope } from '../src/appointments/appointment-scope';
 import {
   tryCreateAppointment,
   type NewAppointment,
@@ -145,3 +146,53 @@ it.each(['commit', 'rollback'] as const)(
     expect(await db.appointment.findMany()).toMatchObject([{ ...winner, status: 'PENDING' }]);
   },
 );
+
+describe('appointment scope', () => {
+  it('only shows a customer their own bookings across services', async () => {
+    const { ana, adjacent, other } = bookings;
+    await db.appointment.createMany({ data: [ana, adjacent, other] });
+    const where = appointmentScope({
+      id: ana.customerId,
+      businessId: ana.businessId,
+      role: 'CUSTOMER',
+    });
+    const visible = await db.appointment.findMany({ where });
+    expect(visible).toMatchObject([ana]);
+  });
+
+  it('limits an administrator to their business', async () => {
+    const { ana, adjacent, other } = bookings;
+    await db.appointment.createMany({ data: [ana, adjacent, other] });
+    const admin = await db.user.findFirstOrThrow({
+      where: { role: 'ADMIN', businessId: ana.businessId },
+    });
+    const visible = await db.appointment.findMany({
+      where: appointmentScope(admin),
+      orderBy: { startsAt: 'asc' },
+    });
+    expect(visible).toMatchObject([ana, adjacent]);
+  });
+
+  it('cannot modify a different owner or business even with the exact id', async () => {
+    const { ana, adjacent, other } = bookings;
+    const target = await db.appointment.create({ data: ana });
+    const bruno = {
+      id: adjacent.customerId,
+      businessId: adjacent.businessId,
+      role: 'CUSTOMER',
+    } as const;
+    const admin = await db.user.findFirstOrThrow({
+      where: { role: 'ADMIN', businessId: other.businessId },
+    });
+    for (const actor of [bruno, admin]) {
+      const result = await db.appointment.updateMany({
+        where: { id: target.id, ...appointmentScope(actor) },
+        data: { status: 'CANCELLED' },
+      });
+      expect(result.count).toBe(0);
+    }
+    expect(await db.appointment.findUnique({ where: { id: target.id } })).toMatchObject({
+      status: 'PENDING',
+    });
+  });
+});
