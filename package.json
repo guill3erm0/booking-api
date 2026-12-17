@@ -8,6 +8,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "db:setup": "npm run db:start && npm run db:generate && npm run db:migrate && npm run db:seed",
+    "db:seed": "prisma db seed",
     "db:start": "tsx scripts/local-db.ts",
     "db:stop": "tsx scripts/local-db.ts stop",
     "db:generate": "prisma generate",
