@@ -28,18 +28,36 @@ export async function compete(
   second: NewAppointment,
   decision: 'commit' | 'rollback',
 ) {
+  return withBlockedWriter(
+    db,
+    async (tx) => {
+      expect(await tryCreateAppointment(tx, first)).not.toBeNull();
+    },
+    async (tx) => {
+      expect(await tx.appointment.count({ where: { businessId: second.businessId } })).toBe(0);
+      return tryCreateAppointment(tx, second);
+    },
+    decision,
+  );
+}
+
+export async function withBlockedWriter<T>(
+  db: PrismaClient,
+  first: (tx: Prisma.TransactionClient) => Promise<void>,
+  second: (tx: Prisma.TransactionClient) => Promise<T>,
+  decision: 'commit' | 'rollback' = 'commit',
+): Promise<T> {
   const ready = Promise.withResolvers<number>();
   const rollback = new Error('Deliberate rollback');
-  let pending: ReturnType<typeof tryCreateAppointment> | undefined;
+  let pending: Promise<T> | undefined;
   try {
     await db.$transaction(async (txA) => {
       const pidA = await sessionId(txA);
-      expect(await tryCreateAppointment(txA, first)).not.toBeNull();
+      await first(txA);
       pending = db.$transaction(async (txB) => {
         const pidB = await sessionId(txB);
-        expect(await txB.appointment.count({ where: { businessId: second.businessId } })).toBe(0);
         ready.resolve(pidB);
-        return tryCreateAppointment(txB, second);
+        return second(txB);
       });
       // A must finish before B can resolve. Only wait for evidence of the block.
       pending.catch((error) => ready.reject(error));

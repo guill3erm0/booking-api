@@ -4,13 +4,14 @@ import { Client } from 'pg';
 import { seedStudios } from '../prisma/seed-studios';
 import { appointmentScope } from '../src/appointments/appointment-scope';
 import {
+  tryChangeStatus,
   tryCreateAppointment,
   type NewAppointment,
 } from '../src/appointments/appointment.repository';
 import { createDatabase } from '../src/database/client';
 import { requiredEnv } from '../src/database/environment';
 import { loadRequests, testDatabaseUrl } from './fixtures';
-import { compete } from './race';
+import { compete, withBlockedWriter } from './race';
 
 const url = testDatabaseUrl();
 const db = createDatabase(url);
@@ -146,6 +147,49 @@ it.each(['commit', 'rollback'] as const)(
     expect(await db.appointment.findMany()).toMatchObject([{ ...winner, status: 'PENDING' }]);
   },
 );
+
+describe('status update', () => {
+  const now = new Date('2027-01-08T08:00:00Z');
+
+  it.each([
+    ['CONFIRMED', 'CANCELLED'],
+    ['CANCELLED', 'CONFIRMED'],
+  ] as const)('rechecks the row after %s blocks %s', async (first, second) => {
+    const { id, businessId, customerId } = await db.appointment.create({ data: bookings.ana });
+    const admin = { id, businessId };
+    const owner = { id, businessId, customerId };
+    const result = await withBlockedWriter(
+      db,
+      async (tx) => {
+        const scope = first === 'CONFIRMED' ? admin : owner;
+        expect(await tryChangeStatus(tx, scope, first, now)).toMatchObject({ id, status: first });
+      },
+      (tx) => tryChangeStatus(tx, second === 'CONFIRMED' ? admin : owner, second, now),
+    );
+
+    if (second === 'CONFIRMED') expect(result).toBeNull();
+    else expect(result).toMatchObject({ id, status: 'CANCELLED' });
+    expect(await db.appointment.findMany()).toMatchObject([{ id, status: 'CANCELLED' }]);
+  });
+
+  it('requires the correct studio, owner and a strictly future start in the write', async () => {
+    const { ana, bruno, other } = bookings;
+    const { id } = await db.appointment.create({ data: ana });
+    const owner = { id, businessId: ana.businessId, customerId: ana.customerId };
+    for (const scope of [
+      { id, businessId: other.businessId },
+      { ...owner, customerId: bruno.customerId },
+    ]) {
+      expect(await tryChangeStatus(db, scope, 'CANCELLED', now)).toBeNull();
+    }
+    expect(await tryChangeStatus(db, owner, 'CANCELLED', ana.startsAt)).toBeNull();
+    const before = new Date(ana.startsAt.getTime() - 1);
+    expect(await tryChangeStatus(db, owner, 'CANCELLED', before)).toMatchObject({
+      id,
+      status: 'CANCELLED',
+    });
+  });
+});
 
 describe('appointment scope', () => {
   it('only shows a customer their own bookings across services', async () => {

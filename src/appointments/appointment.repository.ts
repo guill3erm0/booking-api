@@ -1,4 +1,4 @@
-import type { Appointment, Prisma } from '../generated/prisma/client';
+import type { Appointment, AppointmentStatus, Prisma } from '../generated/prisma/client';
 
 export type NewAppointment = Pick<
   Appointment,
@@ -20,4 +20,26 @@ export async function tryCreateAppointment(
               status::text AS status, created_at AS "createdAt"
   `;
   return rows[0] ?? null;
+}
+
+type AppointmentTarget = { id: string; businessId: string; customerId?: string };
+
+const allowedSources: Record<AppointmentStatus, AppointmentStatus[]> = {
+  PENDING: [],
+  CONFIRMED: ['PENDING'],
+  CANCELLED: ['PENDING', 'CONFIRMED'],
+};
+
+export async function tryChangeStatus(
+  db: Prisma.TransactionClient,
+  target: AppointmentTarget,
+  status: AppointmentStatus,
+  now: Date,
+): Promise<Appointment | null> {
+  // The unique ID limits this to one row. PostgreSQL rechecks the predicates after a lock wait.
+  const [updated] = await db.appointment.updateManyAndReturn({
+    where: { ...target, status: { in: allowedSources[status] }, startsAt: { gt: now } },
+    data: { status },
+  });
+  return updated ?? null;
 }
