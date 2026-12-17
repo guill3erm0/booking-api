@@ -2,7 +2,7 @@
 
 One photographer, two customers and overlapping requests. PostgreSQL keeps one active booking, even when both customers saw the slot as available.
 
-**Current milestone** · Registration and login are live locally. The database, calendar and concurrency checks are runnable. Appointment endpoints, Swagger and the demo video are planned for later milestones.
+**Current milestone** · The local API supports registration, login, a public catalog, availability, booking and role-specific lists. Try the eight operations in [Swagger UI](http://127.0.0.1:3000/docs) or inspect the [OpenAPI document](http://127.0.0.1:3000/docs-json). Status changes are planned for the next milestone.
 
 ## Run from a fresh clone
 
@@ -17,6 +17,29 @@ npm start
 In Windows PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`. The first run downloads Prisma's engine. The setup command creates a private local `.env`, starts PostgreSQL, generates the client, deploys the migration and loads the two fictional studios. No manual credentials are needed.
 
 Use Ctrl+C to stop the API and `npm run db:stop` to stop PostgreSQL. On Windows, stop it before reinstalling dependencies because PostgreSQL runs from `node_modules`. Use `npm run db:start` to reopen the same database. Keep the untracked `.env` and database storage together.
+
+## Reproduce a booking conflict in Swagger
+
+Open [local Swagger UI](http://127.0.0.1:3000/docs). The examples use Luz, a 45-minute portrait and the next Monday in Madrid at server startup. All studio routes below start with `/v1/businesses/{slug}`.
+
+1. Run `GET /v1/businesses`, then `GET /services` for `luz`. Use the portrait's `id` and the suggested date in `GET /availability`. Copy a free `startsAt`. A closed day returns an empty `slots` array.
+2. Register a fictional customer using `POST /auth/register` and log in with the same credentials at `POST /auth/login`. Alternatively, log in as `ana@example.test` using `SEED_PASSWORD` from your local `.env`. Paste just the `accessToken` into **Authorize**.
+3. Execute `POST /appointments` with only `serviceId` and the copied `startsAt`. The first request returns `201 PENDING`. Send it again to see `409 SLOT_TAKEN`. Refresh availability to check that the start has disappeared.
+4. Open `GET /appointments/me` to see your booking. For the studio agenda, log in as `admin@example.test` in the same studio, replace the token in **Authorize** and run `GET /appointments?date=YYYY-MM-DD` for the chosen day.
+
+Manual bookings persist in the local database. Choose another free start for each run. To race two different customers without changing local data, run `npm test -- -t "concurrent POSTs"`. Both identical starts and partial overlaps must produce one `201`, one `409` and one database row.
+
+## Booking endpoints
+
+| Route under `/v1/businesses/{slug}`             | Access   | Contract                                                                                                     |
+| ----------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `GET /services`                                 | Public   | Service ID, name and duration in minutes                                                                     |
+| `GET /availability?serviceId=…&date=YYYY-MM-DD` | Public   | Studio date, time zone and free UTC intervals across the shared calendar                                     |
+| `POST /appointments`                            | Customer | `serviceId` and `startsAt` with `Z` or an explicit offset. The server derives owner, end and initial status. |
+| `GET /appointments/me`                          | Customer | Own history, including cancellations, ordered by start and ID                                                |
+| `GET /appointments?date=YYYY-MM-DD`             | Admin    | All starts on that local day, including historical dates, statuses and customer IDs                          |
+
+Availability and creation use the same 30 local dates. The [booking service](src/appointments/appointments.service.ts) validates the requested start against the calendar before inserting. The database resolves occupancy even if another customer took the slot after the availability check.
 
 ## Authentication
 
@@ -44,7 +67,7 @@ $login.expiresIn
 
 The [global guard](src/auth/business-access.guard.ts) requires a signed Bearer token by default. It checks expiry, issuer, audience, current account and role. A role change invalidates prior tokens. Access to another business returns `404` before role checks. A role mismatch within the same business returns `403`. The [appointment filter](src/appointments/appointment-scope.ts) restricts reads and writes to the authenticated business and, for customers, the owner.
 
-The only application routes at this milestone are registration and login. The [authorization probes](test/access-probe.controller.ts) exist exclusively inside the HTTP tests. Run these checks with PostgreSQL running. The tests use a separate database and independent signing key.
+The [authorization probes](test/access-probe.controller.ts) exist exclusively inside the HTTP tests. Run these checks with PostgreSQL running. The tests use a separate database and independent signing key.
 
 | Command                              | Focus                                                          |
 | ------------------------------------ | -------------------------------------------------------------- |
@@ -54,9 +77,19 @@ The only application routes at this milestone are registration and login. The [a
 | `npm test -- -t authorization`       | Authentication, roles and business boundaries                  |
 | `npm test -- -t "appointment scope"` | Owner isolation for reads and updates                          |
 
+## Verify the booking routes
+
+| Files                                                                                                                    | Command                                | Expected result                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------- |
+| [Businesses](src/businesses) and [catalog tests](test/catalog.integration.spec.ts)                                       | `npm test -- -t "public catalog"`      | Each studio exposes only its own services.                                      |
+| [Availability service](src/availability/availability.service.ts) and [HTTP tests](test/availability.integration.spec.ts) | `npm test -- -t "public availability"` | Booking a portrait at Luz removes four starts for a shorter session.            |
+| [Appointments](src/appointments) and [HTTP tests](test/appointments.integration.spec.ts)                                 | `npm test -- -t "create appointment"`  | Calendar errors, ownership checks and the 201/409 races pass.                   |
+| [Listing queries](src/appointments/appointments.service.ts) and [local day boundaries](src/availability/calendar.ts)     | `npm test -- -t "appointment lists"`   | Owners stay isolated and the admin agenda handles 23-hour and 25-hour dates.    |
+| [Swagger setup](src/openapi/swagger.ts) and [contract tests](test/swagger.integration.spec.ts)                           | `npm test -- -t Swagger`               | Local assets, parameters, Bearer requirements and response schemas are present. |
+
 ## Check availability without a database
 
-After `npm ci --ignore-scripts`, run `npm run test:unit`. The [availability module](src/availability) is pure TypeScript. It takes the current instant, business, service and weekly hours as inputs. It uses Temporal for local dates and IANA time zones.
+After `npm ci --ignore-scripts`, run `npm run test:unit`. The [calendar rules](src/availability/calendar.ts) are pure TypeScript. They take the current instant, business, service and weekly hours as inputs. They use Temporal for local dates and IANA time zones.
 
 | File                                                | Focused check                                | Expected behavior                                                                |
 | --------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -114,4 +147,4 @@ Keep the SQL migration under version control. Use `prisma migrate deploy` to rep
 
 ## AI-assisted development
 
-Codex helped translate the project specification into calendar rules, authentication, migrations, seed data and tests. HTTP and concurrency checks run against real PostgreSQL and can be repeated locally.
+Codex helped translate the specification into calendar rules, authentication, migrations, seed data, booking routes and Swagger examples. The HTTP tests exercise concurrent requests against real PostgreSQL and check the stored result as well as the response codes.
