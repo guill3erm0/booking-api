@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { apiError } from '../api-error';
 import { Database } from '../database/database.module';
 import { listAvailability } from './availability';
+import { resolveBookingSlot } from './booking-slot';
 import { AvailabilityError, buildBookingDay, type CalendarContext } from './calendar';
 import { Clock } from './clock';
 import type { AvailabilityQueryDto } from './dto/availability-query.dto';
@@ -37,7 +38,15 @@ export class AvailabilityService {
     return listAvailability(day, occupied);
   }
 
-  private async context(where: { slug: string }, serviceId: string): Promise<CalendarContext> {
+  async resolveSlot(businessId: string, serviceId: string, startsAt: string) {
+    const context = await this.context({ id: businessId }, serviceId);
+    return calendarResult(() => resolveBookingSlot(context, startsAt));
+  }
+
+  private async context(
+    where: { slug: string } | { id: string },
+    serviceId: string,
+  ): Promise<CalendarContext> {
     const business = await this.db.client.business.findUnique({
       where,
       select: {

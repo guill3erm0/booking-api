@@ -8,6 +8,7 @@ const errors = {
   FORBIDDEN: [403, 'Access denied.'],
   NOT_FOUND: [404, 'Resource not found.'],
   EMAIL_IN_USE: [409, 'Email already in use for this business.'],
+  SLOT_TAKEN: [409, 'That time is no longer available.'],
 } as const;
 
 export function apiError(code: keyof typeof errors): HttpException {
