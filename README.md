@@ -2,7 +2,7 @@
 
 One photographer, two customers and overlapping requests. PostgreSQL keeps one active booking, even when both customers saw the slot as available.
 
-**Current milestone** · The local API supports registration, login, a public catalog, availability, booking and role-specific lists. Try the eight operations in [Swagger UI](http://127.0.0.1:3000/docs) or inspect the [OpenAPI document](http://127.0.0.1:3000/docs-json). Status changes are planned for the next milestone.
+The local API supports registration, login, a public catalog, availability, booking, role-specific lists, confirmation and cancellation. Try the nine operations in [Swagger UI](http://127.0.0.1:3000/docs) or inspect the [OpenAPI document](http://127.0.0.1:3000/docs-json).
 
 ## Run from a fresh clone
 
@@ -26,20 +26,36 @@ Open [local Swagger UI](http://127.0.0.1:3000/docs). The examples use Luz, a 45-
 2. Register a fictional customer using `POST /auth/register` and log in with the same credentials at `POST /auth/login`. Alternatively, log in as `ana@example.test` using `SEED_PASSWORD` from your local `.env`. Paste just the `accessToken` into **Authorize**.
 3. Execute `POST /appointments` with only `serviceId` and the copied `startsAt`. The first request returns `201 PENDING`. Send it again to see `409 SLOT_TAKEN`. Refresh availability to check that the start has disappeared.
 4. Open `GET /appointments/me` to see your booking. For the studio agenda, log in as `admin@example.test` in the same studio, replace the token in **Authorize** and run `GET /appointments?date=YYYY-MM-DD` for the chosen day.
+5. Copy the appointment `id`. With the admin token, run `PATCH /appointments/{id}/status` with `{"status":"CONFIRMED"}`. The slot stays occupied.
+6. With the owner's or admin's token, send `{"status":"CANCELLED"}` to the same route. Check availability again. A customer can book the released start with a new ID. Confirming the original ID now returns `409 INVALID_TRANSITION`.
 
-Manual bookings persist in the local database. Choose another free start for each run. To race two different customers without changing local data, run `npm test -- -t "concurrent POSTs"`. Both identical starts and partial overlaps must produce one `201`, one `409` and one database row.
+Manual bookings persist in the local database. To race two different customers without changing local data, run `npm test -- -t "concurrent POSTs"`. Both identical starts and partial overlaps must produce one `201`, one `409` and one database row.
 
 ## Booking endpoints
 
-| Route under `/v1/businesses/{slug}`             | Access   | Contract                                                                                                     |
-| ----------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| `GET /services`                                 | Public   | Service ID, name and duration in minutes                                                                     |
-| `GET /availability?serviceId=…&date=YYYY-MM-DD` | Public   | Studio date, time zone and free UTC intervals across the shared calendar                                     |
-| `POST /appointments`                            | Customer | `serviceId` and `startsAt` with `Z` or an explicit offset. The server derives owner, end and initial status. |
-| `GET /appointments/me`                          | Customer | Own history, including cancellations, ordered by start and ID                                                |
-| `GET /appointments?date=YYYY-MM-DD`             | Admin    | All starts on that local day, including historical dates, statuses and customer IDs                          |
+| Route under `/v1/businesses/{slug}`             | Access         | Contract                                                                                                     |
+| ----------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------ |
+| `GET /services`                                 | Public         | Service ID, name and duration in minutes                                                                     |
+| `GET /availability?serviceId=…&date=YYYY-MM-DD` | Public         | Studio date, time zone and free UTC intervals across the shared calendar                                     |
+| `POST /appointments`                            | Customer       | `serviceId` and `startsAt` with `Z` or an explicit offset. The server derives owner, end and initial status. |
+| `GET /appointments/me`                          | Customer       | Own history, including cancellations, ordered by start and ID                                                |
+| `GET /appointments?date=YYYY-MM-DD`             | Admin          | All starts on that local day, including historical dates, statuses and customer IDs                          |
+| `PATCH /appointments/{id}/status`               | Owner or admin | Send only `status`. Returns the updated appointment with `200`.                                              |
 
 Availability and creation use the same 30 local dates. The [booking service](src/appointments/appointments.service.ts) validates the requested start against the calendar before inserting. The database resolves occupancy even if another customer took the slot after the availability check.
+
+## Appointment status and concurrent changes
+
+Only future appointments can change. Cancellation preserves the row in both history and the studio agenda.
+
+| From                     | To          | Allowed caller        | Slot     |
+| ------------------------ | ----------- | --------------------- | -------- |
+| `PENDING`                | `CONFIRMED` | Studio admin          | Occupied |
+| `PENDING` or `CONFIRMED` | `CANCELLED` | Owner or studio admin | Released |
+
+The [repository](src/appointments/appointment.repository.ts) uses one conditional update. It matches the appointment ID, studio, owner for customer requests, allowed source states and a start strictly after the clock reading. The ID is unique, so at most one row can change. If nothing changes, the [service](src/appointments/appointments.service.ts) looks up the ID within the same access scope. A hidden or missing appointment returns `404`. A visible appointment with an impossible transition returns `409 INVALID_TRANSITION`, including an attempt to restore `PENDING`. An unknown status returns `400`. A customer trying to confirm receives `403`.
+
+When two writers compete, [PostgreSQL rechecks the update condition after waiting for the first writer](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED). If confirmation commits first, cancellation still applies and both requests return `200`. If cancellation commits first, confirmation returns `409`. Both orders leave the row `CANCELLED`.
 
 ## Authentication
 
@@ -86,6 +102,15 @@ The [authorization probes](test/access-probe.controller.ts) exist exclusively in
 | [Appointments](src/appointments) and [HTTP tests](test/appointments.integration.spec.ts)                                 | `npm test -- -t "create appointment"`  | Calendar errors, ownership checks and the 201/409 races pass.                   |
 | [Listing queries](src/appointments/appointments.service.ts) and [local day boundaries](src/availability/calendar.ts)     | `npm test -- -t "appointment lists"`   | Owners stay isolated and the admin agenda handles 23-hour and 25-hour dates.    |
 | [Swagger setup](src/openapi/swagger.ts) and [contract tests](test/swagger.integration.spec.ts)                           | `npm test -- -t Swagger`               | Local assets, parameters, Bearer requirements and response schemas are present. |
+
+### Check confirmation and cancellation
+
+| Files                                                                                                                                                                            | Command                               | Expected result                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- |
+| [Database tests](test/booking.integration.spec.ts) and [lock observer](test/race.ts)                                                                                             | `npm test -- -t "status update"`      | Two PostgreSQL sessions exercise both write orders and the final row stays cancelled. |
+| [Status controller](src/appointments/appointments.controller.ts), [DTO](src/appointments/dto/change-status.dto.ts) and [HTTP tests](test/appointment-status.integration.spec.ts) | `npm test -- -t "appointment status"` | Permissions, the start boundary and input validation hold.                            |
+| [Concurrent requests](test/appointment-status.integration.spec.ts)                                                                                                               | `npm test -- -t "concurrent PATCH"`   | Only one duplicate change succeeds. Confirmation cannot undo a cancellation.          |
+| [End-to-end flow](test/booking-flow.integration.spec.ts)                                                                                                                         | `npm test -- -t "booking lifecycle"`  | A second customer can book the released time and both histories stay separate.        |
 
 ## Check availability without a database
 
@@ -147,4 +172,4 @@ Keep the SQL migration under version control. Use `prisma migrate deploy` to rep
 
 ## AI-assisted development
 
-Codex helped translate the specification into calendar rules, authentication, migrations, seed data, booking routes and Swagger examples. The HTTP tests exercise concurrent requests against real PostgreSQL and check the stored result as well as the response codes.
+Codex helped translate the specification into calendar rules, authentication, migrations, seed data, booking routes and Swagger examples. The concurrency tests check the HTTP responses and the stored result. Separate tests hold a PostgreSQL row lock to reproduce both orders of confirmation and cancellation.
