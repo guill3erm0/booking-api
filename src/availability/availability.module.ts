@@ -8,6 +8,6 @@ import { Clock } from './clock';
   imports: [DatabaseModule],
   controllers: [AvailabilityController],
   providers: [AvailabilityService, Clock],
-  exports: [AvailabilityService],
+  exports: [AvailabilityService, Clock],
 })
 export class AvailabilityModule {}

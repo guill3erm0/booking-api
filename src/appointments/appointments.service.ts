@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { apiError } from '../api-error';
 import type { Principal } from '../auth/access';
 import { AvailabilityService } from '../availability/availability.service';
+import { Clock } from '../availability/clock';
 import { Database } from '../database/database.module';
+import type { Appointment, AppointmentStatus } from '../generated/prisma/client';
 import { appointmentScope } from './appointment-scope';
-import { tryCreateAppointment } from './appointment.repository';
+import { tryChangeStatus, tryCreateAppointment } from './appointment.repository';
 import type { CreateAppointmentDto } from './dto/create-appointment.dto';
 
 const appointmentFields = {
@@ -15,11 +17,16 @@ const appointmentFields = {
   status: true,
 } as const;
 
+function appointmentView({ id, serviceId, startsAt, endsAt, status }: Appointment) {
+  return { id, serviceId, startsAt, endsAt, status };
+}
+
 @Injectable()
 export class AppointmentsService {
   constructor(
     private readonly db: Database,
     private readonly availability: AvailabilityService,
+    private readonly clock: Clock,
   ) {}
 
   async create(actor: Principal, input: CreateAppointmentDto) {
@@ -35,8 +42,22 @@ export class AppointmentsService {
     });
     if (!appointment) throw apiError('SLOT_TAKEN');
 
-    const { id, serviceId, startsAt, endsAt, status } = appointment;
-    return { id, serviceId, startsAt, endsAt, status };
+    return appointmentView(appointment);
+  }
+
+  async changeStatus(actor: Principal, id: string, status: AppointmentStatus) {
+    if (status === 'CONFIRMED' && actor.role !== 'ADMIN') throw apiError('FORBIDDEN');
+
+    const target = { id, ...appointmentScope(actor) };
+    const updated = await tryChangeStatus(this.db.client, target, status, this.clock.now());
+    if (updated) return appointmentView(updated);
+
+    // Keep the same visibility rules when distinguishing an invalid transition from a missing row.
+    const visible = await this.db.client.appointment.findFirst({
+      where: target,
+      select: { id: true },
+    });
+    throw apiError(visible ? 'INVALID_TRANSITION' : 'NOT_FOUND');
   }
 
   mine(actor: Principal) {

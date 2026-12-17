@@ -45,6 +45,7 @@ describe('Swagger', () => {
       ['post', appointments],
       ['get', appointments + '/me'],
       ['get', appointments],
+      ['patch', appointments + '/{id}/status'],
     ] as const;
     expect(Object.values(document.paths).flatMap((path) => Object.keys(path))).toHaveLength(
       routes.length,
@@ -69,6 +70,44 @@ describe('Swagger', () => {
         content: { 'application/json': { schema: expect.any(Object) } },
       });
     }
+  });
+
+  it('documents the status PATCH, its UUID, input and transition errors', () => {
+    const operation = document.paths[appointments + '/{id}/status']?.patch;
+    expect(operation?.parameters).toContainEqual(
+      expect.objectContaining({
+        name: 'id',
+        in: 'path',
+        required: true,
+        schema: expect.objectContaining({ type: 'string', format: 'uuid' }),
+      }),
+    );
+    expect(operation?.requestBody).toMatchObject({
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/ChangeStatusDto' } } },
+    });
+    expect(document.components?.schemas?.ChangeStatusDto).toMatchObject({
+      required: ['status'],
+      properties: { status: { enum: expect.arrayContaining(['CONFIRMED', 'CANCELLED']) } },
+    });
+    expect(operation?.responses).toMatchObject({
+      200: {
+        content: {
+          'application/json': { schema: { $ref: '#/components/schemas/AppointmentDto' } },
+        },
+      },
+      400: expect.any(Object),
+      401: expect.any(Object),
+      403: expect.any(Object),
+      404: expect.any(Object),
+      409: {
+        content: {
+          'application/json': {
+            examples: { INVALID_TRANSITION: { value: { code: 'INVALID_TRANSITION' } } },
+          },
+        },
+      },
+    });
   });
 
   it('describes query fields, write DTOs, permissions and the conflict payload', () => {

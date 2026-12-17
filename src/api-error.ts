@@ -9,6 +9,7 @@ export const errors = {
   NOT_FOUND: [404, 'Resource not found.'],
   EMAIL_IN_USE: [409, 'Email already in use for this business.'],
   SLOT_TAKEN: [409, 'That time is no longer available.'],
+  INVALID_TRANSITION: [409, 'This appointment cannot change to the requested status.'],
 } as const;
 
 export function apiError(code: keyof typeof errors): HttpException {
