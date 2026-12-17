@@ -1,0 +1,146 @@
+import { randomBytes } from 'node:crypto';
+import { verify } from '@node-rs/argon2';
+import { Client } from 'pg';
+import { seedStudios } from '../prisma/seed-studios';
+import {
+  tryCreateAppointment,
+  type NewAppointment,
+} from '../src/appointments/appointment.repository';
+import { createDatabase } from '../src/database/client';
+import { loadRequests, testDatabaseUrl } from './fixtures';
+import { compete } from './race';
+
+const url = testDatabaseUrl();
+const db = createDatabase(url);
+const sql = new Client({ connectionString: url });
+const password = randomBytes(24).toString('hex');
+let bookings: Awaited<ReturnType<typeof loadRequests>>;
+
+beforeAll(async () => {
+  await sql.connect();
+  await seedStudios(db, password);
+  bookings = await loadRequests(db);
+});
+
+afterEach(async () => {
+  await db.appointment.deleteMany();
+});
+
+afterAll(async () => {
+  await db.$disconnect();
+  await sql.end();
+});
+
+function insertDirectly(row: NewAppointment) {
+  return sql.query(
+    `INSERT INTO appointments (business_id, customer_id, service_id, starts_at, ends_at)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [row.businessId, row.customerId, row.serviceId, row.startsAt, row.endsAt],
+  );
+}
+
+it('seeds both calendars twice without resetting credentials or touching history', async () => {
+  const snapshot = () => db.user.findMany({ orderBy: [{ businessId: 'asc' }, { id: 'asc' }] });
+  const users = await snapshot();
+  await insertDirectly(bookings.ana);
+  await seedStudios(db, randomBytes(24).toString('hex'));
+  expect(await snapshot()).toEqual(users);
+  expect(users).toHaveLength(6);
+  expect(new Set(users.map((u) => u.passwordHash)).size).toBe(6);
+  for (const user of users) {
+    expect(user.passwordHash).toMatch(/^\$argon2id\$/);
+    expect(await verify(user.passwordHash, password)).toBe(true);
+  }
+  expect(await db.business.count()).toBe(2);
+  expect(await db.service.count()).toBe(4);
+  expect(await db.weeklyHours.count()).toBe(15);
+  expect(await db.appointment.count()).toBe(1);
+});
+
+it.each(['customerId', 'serviceId'] as const)(
+  'rejects a foreign %s at the database boundary',
+  async (field) => {
+    const { ana, other } = bookings;
+    await expect(insertDirectly({ ...ana, [field]: other[field] })).rejects.toMatchObject({
+      code: '23503',
+    });
+  },
+);
+
+it('allows a shared email across businesses but rejects a duplicate in Luz', async () => {
+  expect(await db.user.count({ where: { emailNormalized: 'ana@example.test' } })).toBe(2);
+  await expect(
+    sql.query(
+      `INSERT INTO users (business_id, email_normalized, password_hash)
+     SELECT business_id, email_normalized, password_hash FROM users WHERE id = $1`,
+      [bookings.ana.customerId],
+    ),
+  ).rejects.toMatchObject({ code: '23505', constraint: 'users_business_id_email_normalized_key' });
+});
+
+it.each([0, 20, 135])('rejects service duration %i', async (minutes) => {
+  await expect(
+    sql.query(
+      "INSERT INTO services (business_id, name, duration_minutes) VALUES ($1, 'Invalid', $2)",
+      [bookings.ana.businessId, minutes],
+    ),
+  ).rejects.toMatchObject({ code: '23514', constraint: 'services_valid_duration' });
+});
+
+it.each([
+  [8, 540, 600],
+  [6, 550, 600],
+  [6, 540, 540],
+  [6, -15, 600],
+  [6, 540, 1455],
+])('rejects weekday %i with invalid hours %i to %i', async (day, start, end) => {
+  await expect(
+    sql.query('INSERT INTO weekly_hours VALUES ($1,$2,$3,$4)', [
+      bookings.ana.businessId,
+      day,
+      start,
+      end,
+    ]),
+  ).rejects.toMatchObject({ code: '23514' });
+});
+
+it('does not turn a zero-length interval into a booking conflict', async () => {
+  const { ana } = bookings;
+  const empty = { ...ana, endsAt: ana.startsAt };
+  await expect(insertDirectly(empty)).rejects.toMatchObject({ code: '23514' });
+  await expect(tryCreateAppointment(db, empty)).rejects.toMatchObject({ code: 'P2010' });
+});
+
+it('protects the business across services while allowing another studio and adjacent slots', async () => {
+  const { ana, bruno, adjacent, other } = bookings;
+  expect(await tryCreateAppointment(db, ana)).toMatchObject({ ...ana, status: 'PENDING' });
+  expect(await tryCreateAppointment(db, ana)).toBeNull();
+  expect(await tryCreateAppointment(db, bruno)).toBeNull();
+  await expect(insertDirectly(bruno)).rejects.toMatchObject({
+    code: '23P01',
+    constraint: 'appointments_no_overlap',
+  });
+  expect(await tryCreateAppointment(db, adjacent)).toMatchObject(adjacent);
+  expect(await tryCreateAppointment(db, other)).toMatchObject(other);
+});
+
+it('keeps confirmed slots occupied and releases cancelled slots without losing history', async () => {
+  const { ana, bruno } = bookings;
+  const { id } = await db.appointment.create({ data: { ...ana, status: 'CONFIRMED' } });
+  expect(await tryCreateAppointment(db, bruno)).toBeNull();
+  await db.appointment.update({ where: { id }, data: { status: 'CANCELLED' } });
+  expect(await tryCreateAppointment(db, bruno)).toMatchObject(bruno);
+  expect(await db.appointment.count()).toBe(2);
+});
+
+it.each(['commit', 'rollback'] as const)(
+  'observes a blocked writer and a single winner after A %s',
+  async (decision) => {
+    const { ana, bruno } = bookings;
+    const resultB = await compete(db, ana, bruno, decision);
+    if (decision === 'commit') expect(resultB).toBeNull();
+    else expect(resultB).toMatchObject(bruno);
+    const winner = decision === 'commit' ? ana : bruno;
+    expect(await db.appointment.findMany()).toMatchObject([{ ...winner, status: 'PENDING' }]);
+  },
+);
