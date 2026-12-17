@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: booking
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run db:start}
+      POSTGRES_DB: booking
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U booking -d booking']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  db-data:

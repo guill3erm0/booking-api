@@ -1,0 +1,93 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+
+  @@map("appointment_status")
+}
+
+model Business {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug         String        @unique
+  name         String
+  timeZone     String        @default("Europe/Madrid") @map("time_zone")
+  users        User[]
+  services     Service[]
+  weeklyHours  WeeklyHours[]
+  appointments Appointment[]
+
+  @@map("businesses")
+}
+
+model User {
+  businessId      String        @map("business_id") @db.Uuid
+  id              String        @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  emailNormalized String        @map("email_normalized")
+  passwordHash    String        @map("password_hash")
+  role            Role          @default(CUSTOMER)
+  business        Business      @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  appointments    Appointment[]
+
+  @@id([businessId, id])
+  @@unique([businessId, emailNormalized])
+  @@map("users")
+}
+
+model Service {
+  businessId      String        @map("business_id") @db.Uuid
+  id              String        @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  durationMinutes Int           @map("duration_minutes") @db.SmallInt
+  business        Business      @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  appointments    Appointment[]
+
+  @@id([businessId, id])
+  @@map("services")
+}
+
+model WeeklyHours {
+  businessId   String   @map("business_id") @db.Uuid
+  isoWeekday   Int      @map("iso_weekday") @db.SmallInt
+  opensMinute  Int      @map("opens_minute") @db.SmallInt
+  closesMinute Int      @map("closes_minute") @db.SmallInt
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([businessId, isoWeekday, opensMinute])
+  @@map("weekly_hours")
+}
+
+/// The migration enforces appointments_no_overlap for active bookings.
+model Appointment {
+  id         String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  businessId String            @map("business_id") @db.Uuid
+  customerId String            @map("customer_id") @db.Uuid
+  serviceId  String            @map("service_id") @db.Uuid
+  startsAt   DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt     DateTime          @map("ends_at") @db.Timestamptz(3)
+  status     AppointmentStatus @default(PENDING)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  business   Business          @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  customer   User              @relation(fields: [businessId, customerId], references: [businessId, id], onDelete: Restrict, onUpdate: Restrict)
+  service    Service           @relation(fields: [businessId, serviceId], references: [businessId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([businessId, startsAt])
+  @@index([businessId, customerId, startsAt])
+  @@map("appointments")
+}

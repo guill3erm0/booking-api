@@ -8,6 +8,12 @@
     "node": ">=24"
   },
   "scripts": {
+    "db:start": "tsx scripts/local-db.ts",
+    "db:stop": "tsx scripts/local-db.ts stop",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate deploy",
+    "db:status": "prisma migrate status",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
