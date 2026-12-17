@@ -3,7 +3,12 @@ import { apiError } from '../api-error';
 import { Database } from '../database/database.module';
 import { listAvailability } from './availability';
 import { resolveBookingSlot } from './booking-slot';
-import { AvailabilityError, buildBookingDay, type CalendarContext } from './calendar';
+import {
+  AvailabilityError,
+  buildBookingDay,
+  localDayBounds,
+  type CalendarContext,
+} from './calendar';
 import { Clock } from './clock';
 import type { AvailabilityQueryDto } from './dto/availability-query.dto';
 
@@ -41,6 +46,16 @@ export class AvailabilityService {
   async resolveSlot(businessId: string, serviceId: string, startsAt: string) {
     const context = await this.context({ id: businessId }, serviceId);
     return calendarResult(() => resolveBookingSlot(context, startsAt));
+  }
+
+  async agendaBounds(businessId: string, date: string) {
+    const business = await this.db.client.business.findUnique({
+      where: { id: businessId },
+      select: { timeZone: true },
+    });
+    if (!business) throw apiError('NOT_FOUND');
+    // Historical agendas use the same local midnights without the booking window.
+    return calendarResult(() => localDayBounds(date, business.timeZone));
   }
 
   private async context(

@@ -161,3 +161,99 @@ describe('create appointment', () => {
     expect(await app.db.appointment.count()).toBe(1);
   });
 });
+
+describe('appointment lists', () => {
+  const mine = route + '/me';
+  const agenda = route + '?date=2027-01-11';
+
+  it('returns empty arrays for an empty history or day', async () => {
+    expect(await app.request(mine, ana)).toEqual({ status: 200, body: [] });
+    expect(await app.request(agenda, admin)).toEqual({ status: 200, body: [] });
+  });
+
+  it('includes cancellations in chronological order and isolates owners and studios', async () => {
+    const { ana: portrait, adjacent, other } = bookings;
+    const later = await app.db.appointment.create({
+      data: { ...adjacent, customerId: portrait.customerId, status: 'CANCELLED' },
+    });
+    const first = await app.db.appointment.create({ data: { ...portrait, status: 'CONFIRMED' } });
+    const second = await app.db.appointment.create({ data: adjacent });
+    await app.db.appointment.create({ data: other });
+
+    const confirmed = {
+      id: first.id,
+      serviceId: portrait.serviceId,
+      startsAt: start,
+      endsAt: '2027-01-11T09:45:00.000Z',
+      status: 'CONFIRMED',
+    };
+    const pending = {
+      id: second.id,
+      serviceId: adjacent.serviceId,
+      startsAt: adjacent.startsAt.toISOString(),
+      endsAt: adjacent.endsAt.toISOString(),
+      status: 'PENDING',
+    };
+    const cancelled = { ...pending, id: later.id, status: 'CANCELLED' };
+    expect(await app.request(mine, ana)).toEqual({ status: 200, body: [confirmed, cancelled] });
+    expect(await app.request(mine, bruno)).toEqual({ status: 200, body: [pending] });
+
+    const sameStart = [
+      { ...pending, customerId: adjacent.customerId },
+      { ...cancelled, customerId: portrait.customerId },
+    ].sort((a, b) => a.id.localeCompare(b.id));
+    expect(await app.request(agenda, admin)).toEqual({
+      status: 200,
+      body: [{ ...confirmed, customerId: portrait.customerId }, ...sameStart],
+    });
+  });
+
+  it.each([
+    ['2026-03-29', '2026-03-28T23:00:00Z', '2026-03-29T22:00:00Z'],
+    ['2026-10-25', '2026-10-24T22:00:00Z', '2026-10-25T23:00:00Z'],
+  ])('selects starts between local midnights on historical date %s', async (date, begin, end) => {
+    // Insert boundary fixtures directly so business hours do not hide timezone mistakes.
+    const times = [
+      Date.parse(begin) - 60000,
+      Date.parse(begin),
+      Date.parse(end) - 60000,
+      Date.parse(end),
+    ];
+    await app.db.appointment.createMany({
+      data: times.map((time) => ({
+        ...bookings.ana,
+        startsAt: new Date(time),
+        endsAt: new Date(time + 60000),
+      })),
+    });
+    const response = await app.request(route + '?date=' + date, admin);
+    expect(response.status).toBe(200);
+    expect((response.body as { startsAt: string }[]).map((row) => row.startsAt)).toEqual(
+      times.slice(1, 3).map((time) => new Date(time).toISOString()),
+    );
+  });
+
+  it.each(['', '?date=2027-02-29', '?date=2027-01-11T00:00:00Z', '?date=2027-01-11&customerId=x'])(
+    'requires one valid local date, got "%s"',
+    async (query) => {
+      expect(await app.request(route + query, admin)).toMatchObject({
+        status: 400,
+        body: { code: 'INVALID_INPUT' },
+      });
+    },
+  );
+
+  it('checks membership and role before returning even an empty list', async () => {
+    const norteAdmin = await login('admin', 'norte');
+    for (const [path, token, status, code] of [
+      [mine, undefined, 401, 'UNAUTHORIZED'],
+      [agenda, undefined, 401, 'UNAUTHORIZED'],
+      [mine, admin, 403, 'FORBIDDEN'],
+      [agenda, ana, 403, 'FORBIDDEN'],
+      [mine, norte, 404, 'NOT_FOUND'],
+      [agenda, norteAdmin, 404, 'NOT_FOUND'],
+    ] as const) {
+      expect(await app.request(path, token)).toMatchObject({ status, body: { code } });
+    }
+  });
+});

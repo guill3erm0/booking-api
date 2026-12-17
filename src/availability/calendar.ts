@@ -53,6 +53,10 @@ function dayBounds(day: Temporal.PlainDate, timeZone: string): Interval {
   };
 }
 
+export function localDayBounds(date: string, timeZone: string): Interval {
+  return dayBounds(parseDate(date), timeZone);
+}
+
 function shiftSlots(open: number, close: number, duration: number, now: number): Interval[] {
   const slots: Interval[] = [];
   for (let start = open; start + duration <= close; start += STEP_MS) {
