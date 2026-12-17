@@ -1,6 +1,6 @@
 import { HttpException } from '@nestjs/common';
 
-const errors = {
+export const errors = {
   INVALID_INPUT: [400, 'Invalid request.'],
   OUTSIDE_BOOKING_WINDOW: [400, 'Choose a future time within the 30-day booking window.'],
   INVALID_SLOT: [400, 'Choose a valid start within opening hours.'],
