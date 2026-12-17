@@ -6,6 +6,7 @@ import { Clock } from '../src/availability/clock';
 import { createDatabase } from '../src/database/client';
 import { requiredEnv } from '../src/database/environment';
 import { configureHttp } from '../src/http';
+import { configureSwagger } from '../src/openapi/swagger';
 import { testDatabaseUrl } from './fixtures';
 
 export async function startBookingApp() {
@@ -17,6 +18,7 @@ export async function startBookingApp() {
     .compile();
   const app = module.createNestApplication();
   configureHttp(app);
+  configureSwagger(app);
   await app.listen(0, '127.0.0.1');
   const url = await app.getUrl();
 
