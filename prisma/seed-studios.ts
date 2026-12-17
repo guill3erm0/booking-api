@@ -1,4 +1,4 @@
-import { hash } from '@node-rs/argon2';
+import { hashPassword } from '../src/auth/password';
 import { parseBusiness, type BusinessSeedDto } from '../src/businesses/dto/business-seed.dto';
 import type { Prisma, PrismaClient } from '../src/generated/prisma/client';
 import { studios } from './data/studios';
@@ -14,11 +14,7 @@ async function buildAccounts(password: string) {
   return Promise.all(
     accounts.map(async (account) => ({
       ...account,
-      passwordHash: await hash(password, {
-        memoryCost: 19456,
-        timeCost: 2,
-        parallelism: 1,
-      }),
+      passwordHash: await hashPassword(password),
     })),
   );
 }
