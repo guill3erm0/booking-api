@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { BusinessAccessGuard } from './business-access.guard';
 import { JwtModule } from '@nestjs/jwt';
 import { requiredEnv } from '../database/environment';
 import { tokenOptions } from './token';
@@ -14,6 +16,6 @@ import { AuthService } from './auth.service';
     JwtModule.registerAsync({ useFactory: () => tokenOptions(requiredEnv('JWT_SECRET')) }),
   ],
   controllers: [AuthController],
-  providers: [AuthService],
+  providers: [AuthService, { provide: APP_GUARD, useClass: BusinessAccessGuard }],
 })
 export class AuthModule {}
