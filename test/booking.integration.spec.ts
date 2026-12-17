@@ -7,13 +7,14 @@ import {
   type NewAppointment,
 } from '../src/appointments/appointment.repository';
 import { createDatabase } from '../src/database/client';
+import { requiredEnv } from '../src/database/environment';
 import { loadRequests, testDatabaseUrl } from './fixtures';
 import { compete } from './race';
 
 const url = testDatabaseUrl();
 const db = createDatabase(url);
 const sql = new Client({ connectionString: url });
-const password = randomBytes(24).toString('hex');
+const password = requiredEnv('SEED_PASSWORD');
 let bookings: Awaited<ReturnType<typeof loadRequests>>;
 
 beforeAll(async () => {

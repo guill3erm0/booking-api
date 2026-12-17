@@ -8,7 +8,13 @@ import { requiredEnv } from '../src/database/environment';
 function run(file: string, args: string[], databaseUrl: string) {
   execFileSync(process.execPath, [resolve('node_modules', file), ...args], {
     stdio: 'inherit',
-    env: { ...process.env, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl },
+    env: {
+      ...process.env,
+      DATABASE_URL: databaseUrl,
+      TEST_DATABASE_URL: databaseUrl,
+      SEED_PASSWORD: randomBytes(24).toString('hex'),
+      JWT_SECRET: randomBytes(32).toString('hex'),
+    },
   });
 }
 
