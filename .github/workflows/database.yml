@@ -25,4 +25,14 @@ jobs:
       - run: npm run db:setup
       - run: npm run check
       - run: npm run build
+      - name: Check the compiled API, Swagger and seeded studios
+        shell: bash
+        run: |
+          node dist/main.js &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          base=http://127.0.0.1:3000
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$base/docs" -o /dev/null
+          curl -fsS "$base/docs-json" | jq -e '.paths["/v1/businesses/{slug}/appointments"].post.responses["409"] != null'
+          curl -fsS "$base/v1/businesses" | jq -e 'map(.slug) == ["luz", "norte"]'
       - run: npm test
