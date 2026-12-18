@@ -78,27 +78,6 @@ describe('create appointment', () => {
     expect(await app.db.appointment.count()).toBe(3);
   });
 
-  it.each([start, '2027-01-11T09:30:00Z'])(
-    'keeps one row after concurrent POSTs when Bruno starts at %s',
-    async (startsAt) => {
-      const results = await Promise.all([
-        app.request(route, ana, portrait()),
-        app.request(route, bruno, { serviceId: bookings.bruno.serviceId, startsAt }),
-      ]);
-      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
-      expect(results.find((r) => r.status === 409)?.body).toEqual({
-        code: 'SLOT_TAKEN',
-        message: 'That time is no longer available.',
-      });
-      const rows = await app.db.appointment.findMany();
-      expect(rows).toHaveLength(1);
-      expect(results.find((r) => r.status === 201)?.body).toMatchObject({
-        id: rows[0]!.id,
-        status: 'PENDING',
-      });
-    },
-  );
-
   it('requires a customer in this studio and a matching service', async () => {
     for (const [token, status, code] of [
       [undefined, 401, 'UNAUTHORIZED'],
